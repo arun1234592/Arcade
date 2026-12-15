@@ -55,6 +55,15 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(2.2rem
 .now { font-family: var(--font-display); font-size: 1.05rem; font-weight: 500; }
 .frame { border-radius: 16px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 0 60px -14px var(--glow, #5b4be0); background: var(--bg); }
 iframe { display: block; width: 100%; height: max(680px, calc(100vh - 110px)); border: 0; background: var(--bg); }
+.frame { position: relative; }
+.frame:fullscreen, .frame:-webkit-full-screen { border: 0; border-radius: 0; width: 100%; height: 100%; }
+.frame:fullscreen iframe, .frame:-webkit-full-screen iframe { height: 100%; }
+.frame.pfs { position: fixed; inset: 0; z-index: 100; border: 0; border-radius: 0; width: 100%; height: 100%; }
+.frame.pfs iframe { height: 100%; }
+body.pfs-on { overflow: hidden; }
+.xfs { display: none; position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 5; background: rgba(10,12,26,0.82); color: var(--ink); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; padding: 4px 14px; font: 500 0.78rem var(--font-body, system-ui, sans-serif); cursor: pointer; }
+.frame.pfs .xfs { display: block; }
+.xfs:hover { border-color: var(--accent); }
 .hint { color: var(--muted); font-size: 0.85rem; margin: 10px 2px 0; }
 @media (prefers-reduced-motion: reduce) { .card, .planet::after { transition: none; } }
 </style>
@@ -76,7 +85,7 @@ iframe { display: block; width: 100%; height: max(680px, calc(100vh - 110px)); b
       <div class="l"><button type="button" class="pill" id="back">&larr; All games</button><span class="now" id="now"></span></div>
       <button type="button" class="pill" id="full">Fullscreen</button>
     </div>
-    <div class="frame" id="frame"><iframe id="fr" title="Game" allow="autoplay; fullscreen"></iframe></div>
+    <div class="frame" id="frame"><button type="button" class="xfs" id="xfs">Exit fullscreen</button><iframe id="fr" title="Game" allow="autoplay; fullscreen" allowfullscreen></iframe></div>
     <p class="hint">Click the game once to give it keyboard focus. Use the game's own "Back to start" button for its menu, or "All games" to return here.</p>
   </section>
 </main>
@@ -122,13 +131,58 @@ iframe { display: block; width: 100%; height: max(680px, calc(100vh - 110px)); b
     window.scrollTo(0, 0);
   }
   function closeGame() {
-    fr.onload = null; fr.srcdoc = '<!doctype html><title></title>'; current = null;
+    exitFs(); fr.onload = null; fr.srcdoc = '<!doctype html><title></title>'; current = null;
     $('#player').hidden = true; $('#menu').hidden = false; sky.resume(); window.scrollTo(0, 0);
   }
   $('#back').addEventListener('click', closeGame);
-  $('#full').addEventListener('click', function () {
-    var f = $('#frame'); try { var p = (f.requestFullscreen || f.webkitRequestFullscreen).call(f); if (p && p.catch) p.catch(function () {}); } catch (e) {}
-  });
+  var frameEl = $('#frame'), fullBtn = $('#full');
+  function nativeFs() { return document.fullscreenElement || document.webkitFullscreenElement; }
+  var FSCSS = 'html,body{height:100%;overflow:hidden}.wrap{max-width:none!important;height:100%;box-sizing:border-box;margin:0!important;padding:6px!important;display:flex;flex-direction:column}.help,.top{display:none!important}.hud{margin-bottom:6px!important;flex:none}.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;border-radius:8px!important;overflow:hidden}.stage canvas{flex:none;max-width:none!important;aspect-ratio:auto!important}';
+  function fsFit() {
+    try {
+      var d = fr.contentDocument, st = d.querySelector('.stage'), c = st && st.querySelector('canvas'); if (!c) return;
+      var r = c.width / c.height, bw = st.clientWidth, bh = st.clientHeight, w = Math.min(bw, bh * r);
+      c.style.width = Math.floor(w) + 'px'; c.style.height = Math.floor(w / r) + 'px';
+    } catch (e) {}
+  }
+  function fsStyle(on) {
+    try {
+      var d = fr.contentDocument, w = fr.contentWindow, st = d.getElementById('fsx');
+      if (on) {
+        if (!st) { st = d.createElement('style'); st.id = 'fsx'; st.textContent = FSCSS; d.head.appendChild(st); w.addEventListener('resize', fsFit); }
+        fsFit(); setTimeout(fsFit, 120); setTimeout(fsFit, 500);
+      } else if (st) {
+        st.remove(); w.removeEventListener('resize', fsFit);
+        var c = d.querySelector('.stage canvas'); if (c) { c.style.width = ''; c.style.height = ''; }
+      }
+    } catch (e) {}
+  }
+  function syncFs() { fsStyle(!!(nativeFs() || frameEl.classList.contains('pfs'))); }
+  function setPseudo(on) {
+    frameEl.classList.toggle('pfs', on); document.body.classList.toggle('pfs-on', on);
+    fullBtn.textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+    syncFs(); try { fr.contentWindow.focus(); } catch (e) {}
+  }
+  function enterFs() {
+    var req = frameEl.requestFullscreen || frameEl.webkitRequestFullscreen;
+    if (req && (document.fullscreenEnabled || document.webkitFullscreenEnabled)) {
+      try {
+        var p = req.call(frameEl);
+        if (p && p.then) { p.then(function () { try { fr.contentWindow.focus(); } catch (e) {} }, function () { setPseudo(true); }); }
+        return;
+      } catch (e) {}
+    }
+    setPseudo(true);
+  }
+  function exitFs() {
+    if (nativeFs()) { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }
+    setPseudo(false);
+  }
+  fullBtn.addEventListener('click', function () { if (nativeFs() || frameEl.classList.contains('pfs')) exitFs(); else enterFs(); });
+  $('#xfs').addEventListener('click', exitFs);
+  function fsChange() { fullBtn.textContent = nativeFs() ? 'Exit fullscreen' : 'Fullscreen'; syncFs(); try { fr.contentWindow.focus(); } catch (e) {} }
+  document.addEventListener('fullscreenchange', fsChange); document.addEventListener('webkitfullscreenchange', fsChange);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && frameEl.classList.contains('pfs')) exitFs(); });
 
   /* ---------- galaxy ---------- */
   var sky = (function () {
