@@ -65,6 +65,17 @@ body.pfs-on { overflow: hidden; }
 .frame.pfs .xfs { display: block; }
 .xfs:hover { border-color: var(--accent); }
 .hint { color: var(--muted); font-size: 0.85rem; margin: 10px 2px 0; }
+.tools { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
+.tools .pill.on { border-color: var(--accent); background: var(--glass-hi); }
+#orr { display: block; width: 100%; touch-action: pan-y; cursor: grab; border-radius: 18px; outline-offset: 2px; }
+#orr.grab { cursor: grabbing; } #orr.hov { cursor: pointer; }
+.info { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; background: var(--glass); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; margin-top: 10px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.itxt { min-width: 0; flex: 1 1 260px; display: grid; gap: 4px; }
+.info h2 { margin: 0; font-family: var(--font-display); font-size: 1.3rem; font-weight: 500; }
+.info .desc { margin: 0; color: var(--muted); font-size: 0.93rem; }
+.ctl { display: flex; gap: 8px; }
+.pill.play { background: var(--accent); color: #12082e; border-color: var(--accent); font-weight: 700; padding-inline: 26px; }
+.pill.play:hover { filter: brightness(1.1); background: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .card, .planet::after { transition: none; } }
 </style>
 </head>
@@ -75,9 +86,17 @@ body.pfs-on { overflow: hidden; }
     <header class="hero">
       <p class="eyebrow">16 games &middot; one galaxy</p>
       <h1>Starlight Arcade</h1>
-      <p class="lede">Pick a planet and press play. Raids, car chases, free throws, zombie cures, stealth, superheroes and boxing, all in your browser. Scores and upgrades save on this device.</p>
+      <p class="lede">Drag to spin the solar system, pick a planet and press play. Raids, car chases, free throws, zombie cures, stealth, superheroes and boxing, all in your browser. Scores and upgrades save on this device.</p>
     </header>
-    <div class="grid" id="grid"></div>
+    <div class="tools"><button type="button" class="pill on" id="vSys" aria-pressed="true">Solar system</button><button type="button" class="pill" id="vList" aria-pressed="false">List view</button></div>
+    <div id="sys">
+      <canvas id="orr" tabindex="0" role="application" aria-label="Solar system of games. Drag or use the left and right arrow keys to spin, press Enter to play the front planet."></canvas>
+      <div class="info" aria-live="polite">
+        <div class="itxt"><p class="tag" id="iTag"></p><h2 id="iName"></h2><p class="desc" id="iDesc"></p></div>
+        <div class="ctl"><button type="button" class="pill" id="oPrev" aria-label="Previous planet">&lsaquo;</button><button type="button" class="pill" id="oNext" aria-label="Next planet">&rsaquo;</button><button type="button" class="pill play" id="oPlay">Play</button></div>
+      </div>
+    </div>
+    <div class="grid" id="grid" hidden></div>
     <p class="foot">Tip: click inside a game once before using the keyboard. Games with sound start it after your first click.</p>
   </section>
   <section id="player" hidden>
@@ -123,9 +142,86 @@ body.pfs-on { overflow: hidden; }
     grid.appendChild(b);
   });
 
+  /* ---- solar system ---- */
+  var orr = $('#orr'), oc = orr.getContext('2d'), N = META.length, RINGS = 4, PER = Math.ceil(N / RINGS), TAU = Math.PI * 2, TILT = 0.36;
+  var ringOff = [0, 0, 0, 0], spin = 0, vel = 0, target = null, dragging = false, over = false, hover = -1, sel = -1, ow = 0, oh = 0, odpr = 1, orun = false, olast = 0, ot = 0, moved = 0, px = 0, pid = null, pts = [];
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var stars = []; for (var si = 0; si < 90; si++) stars.push([Math.random(), Math.random(), Math.random() * 1.3 + 0.3, Math.random() * 6]);
+  function ringOf(i) { return Math.floor(i / PER); }
+  function baseAng(i) { return (i % PER) * TAU / PER + ringOf(i) * 0.7; }
+  function norm(a) { a = a % TAU; return a < 0 ? a + TAU : a; }
+  function measure() {
+    var w = Math.max(300, orr.parentElement.clientWidth), pr = Math.max(13, Math.min(28, w * 0.032)), maxR = w / 2 - pr * 2.4; TILT = w < 600 ? 0.62 : 0.38; var h = Math.round(Math.max(330, maxR * 2 * TILT + pr * 6));
+    odpr = Math.min(2, window.devicePixelRatio || 1); ow = w; oh = h; orr.style.height = h + 'px'; orr.width = Math.round(w * odpr); orr.height = Math.round(h * odpr);
+  }
+  function layout() {
+    var base = Math.max(13, Math.min(28, ow * 0.032)), maxR = ow / 2 - base * 2.4, cxx = ow / 2, cyy = oh / 2 - base * 0.4, out = [];
+    for (var i = 0; i < N; i++) {
+      var ang = baseAng(i) + ringOff[ringOf(i)] + spin, R = maxR * (0.36 + 0.64 * ringOf(i) / (RINGS - 1)) , d = (Math.sin(ang) + 1) / 2, sc = 0.66 + 0.56 * d;
+      out.push({ i: i, ang: ang, x: cxx + Math.cos(ang) * R, y: cyy + Math.sin(ang) * R * TILT, d: d, r: base * sc * (0.9 + 0.1 * ringOf(i)), R: R });
+    }
+    return { p: out, cx: cxx, cy: cyy, base: base, maxR: maxR };
+  }
+  function front(L) { var b = 0; L.p.forEach(function (q, k) { if (q.d > L.p[b].d) b = k; }); return b; }
+  function drawPlanet(q, m, isSel, isHov) {
+    var x = q.x, y = q.y, r = q.r, i = q.i, ring = i % 3 === 0, band = i % 4 === 1, tilt = -0.32 + Math.sin(ot * 1.1 + i) * 0.28;
+    oc.save(); oc.globalAlpha = 0.55 + 0.45 * q.d;
+    var gl = oc.createRadialGradient(x, y, r * 0.8, x, y, r * 2.4); gl.addColorStop(0, m.c2 + '40'); gl.addColorStop(1, m.c2 + '00'); oc.fillStyle = gl; oc.beginPath(); oc.arc(x, y, r * 2.4, 0, TAU); oc.fill();
+    if (ring) { oc.strokeStyle = m.c1; oc.lineWidth = Math.max(2, r * 0.16); oc.globalAlpha *= 0.7; oc.beginPath(); oc.setLineDash([r * 0.7, r * 0.35]); oc.lineDashOffset = -ot * r * 2; oc.ellipse(x, y, r * 1.75, r * 0.5, tilt, Math.PI, TAU); oc.stroke(); oc.setLineDash([]); oc.globalAlpha = 0.55 + 0.45 * q.d; }
+    var g = oc.createRadialGradient(x - r * 0.38, y - r * 0.42, r * 0.1, x, y, r); g.addColorStop(0, m.c1); g.addColorStop(0.65, m.c2); g.addColorStop(1, '#0a0618'); oc.fillStyle = g; oc.beginPath(); oc.arc(x, y, r, 0, TAU); oc.fill();
+    if (band) { oc.save(); oc.beginPath(); oc.arc(x, y, r, 0, TAU); oc.clip(); oc.fillStyle = 'rgba(255,255,255,0.14)'; oc.fillRect(x - r, y - r * 0.42, r * 2, r * 0.2); oc.fillStyle = 'rgba(0,0,0,0.18)'; oc.fillRect(x - r, y + r * 0.1, r * 2, r * 0.26); oc.restore(); }
+    var sh = oc.createRadialGradient(x - r * 0.5, y - r * 0.5, r * 0.6, x, y, r * 1.05); sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(5,3,20,0.55)'); oc.fillStyle = sh; oc.beginPath(); oc.arc(x, y, r, 0, TAU); oc.fill();
+    if (ring) { oc.strokeStyle = m.c1; oc.lineWidth = Math.max(2, r * 0.16); oc.globalAlpha *= 0.85; oc.beginPath(); oc.setLineDash([r * 0.7, r * 0.35]); oc.lineDashOffset = -ot * r * 2; oc.ellipse(x, y, r * 1.75, r * 0.5, tilt, 0, Math.PI); oc.stroke(); oc.setLineDash([]); oc.globalAlpha = 0.55 + 0.45 * q.d; }
+    if (isSel || isHov) { oc.strokeStyle = '#FFD84D'; oc.lineWidth = 2; oc.setLineDash([4, 4]); oc.lineDashOffset = -ot * 12; oc.beginPath(); oc.arc(x, y, r + 7, 0, TAU); oc.stroke(); oc.setLineDash([]); }
+    oc.globalAlpha = isSel || isHov ? 1 : (ow < 600 ? 0 : 0.45 + 0.5 * q.d); oc.fillStyle = isSel ? '#fff' : '#C9CBEE'; oc.font = (isSel ? '700 ' : '500 ') + Math.round(10 + 3 * q.d) + 'px "Space Grotesk", system-ui, sans-serif'; oc.textAlign = 'center'; oc.fillText(m.name, x, y + r + 15 + (ring ? r * 0.2 : 0));
+    oc.restore();
+  }
+  function orrDraw() {
+    oc.setTransform(odpr, 0, 0, odpr, 0, 0); oc.clearRect(0, 0, ow, oh);
+    var L = layout(), fi = front(L);
+    stars.forEach(function (s) { oc.globalAlpha = 0.25 + 0.4 * Math.abs(Math.sin(ot * 0.8 + s[3])); oc.fillStyle = '#fff'; oc.fillRect(s[0] * ow, s[1] * oh, s[2], s[2]); }); oc.globalAlpha = 1;
+    for (var k = 0; k < RINGS; k++) { var R = L.maxR * (0.36 + 0.64 * k / (RINGS - 1)); oc.strokeStyle = 'rgba(190,180,255,' + (0.22 + 0.04 * k) + ')'; oc.lineWidth = 1.4; oc.setLineDash([10, 14]); oc.lineDashOffset = -((spin + ringOff[k]) * R * (k % 2 ? -1 : 1)) % 24; oc.beginPath(); oc.ellipse(L.cx, L.cy, R, R * TILT, 0, 0, TAU); oc.stroke(); oc.setLineDash([]); }
+    var order = L.p.slice().sort(function (a, b) { return a.d - b.d; }), sunDrawn = false;
+    function sun() { var sr = L.base * 1.9, g = oc.createRadialGradient(L.cx, L.cy, 2, L.cx, L.cy, sr * 2.6); g.addColorStop(0, 'rgba(255,225,140,0.95)'); g.addColorStop(0.18, 'rgba(255,170,60,0.5)'); g.addColorStop(1, 'rgba(255,120,40,0)'); oc.fillStyle = g; oc.beginPath(); oc.arc(L.cx, L.cy, sr * 2.6, 0, TAU); oc.fill(); var c = oc.createRadialGradient(L.cx - sr * 0.3, L.cy - sr * 0.3, 1, L.cx, L.cy, sr); c.addColorStop(0, '#FFF6C9'); c.addColorStop(0.6, '#FFC857'); c.addColorStop(1, '#FF8A1F'); oc.fillStyle = c; oc.beginPath(); oc.arc(L.cx, L.cy, sr * (1 + 0.03 * Math.sin(ot * 2)), 0, TAU); oc.fill(); }
+    order.forEach(function (q) { if (!sunDrawn && q.d >= 0.5) { sun(); sunDrawn = true; } drawPlanet(q, META[q.i], q.i === L.p[fi].i, q.i === hover); });
+    if (!sunDrawn) sun();
+    L.fi = fi; return L;
+  }
+  var lastSel = -2;
+  function setInfo(i) { if (i === lastSel) return; lastSel = i; var m = META[i]; $('#iTag').textContent = m.tag; $('#iTag').style.color = m.c1; $('#iName').textContent = m.name; $('#iDesc').textContent = m.d; sel = i; }
+  function orrFrame(now) {
+    if (!orun) return; var dt = Math.min(0.05, (now - olast) / 1000); olast = now; ot += dt;
+    if (target !== null) { var d = Math.atan2(Math.sin(target - spin), Math.cos(target - spin)); spin += d * Math.min(1, dt * 9); vel = 0; if (Math.abs(d) < 0.002) { spin = target; target = null; } }
+    else if (!dragging) { spin += vel * dt; vel *= Math.exp(-1.8 * dt); if (Math.abs(vel) < 0.01) vel = 0; if (!reduce) { spin += dt * (over || document.activeElement === orr ? 0.12 : 0.3); if (!over) for (var rk = 0; rk < RINGS; rk++) ringOff[rk] += dt * (0.16 - rk * 0.07); } }
+    var L = orrDraw(); setInfo(L.p[L.fi].i); orr._L = L;
+    requestAnimationFrame(orrFrame);
+  }
+  function orrStart() { if (orun) return; orun = true; measure(); olast = performance.now(); requestAnimationFrame(orrFrame); }
+  function orrStop() { orun = false; }
+  function toFront(i) { target = Math.PI / 2 - baseAng(i) - ringOff[ringOf(i)]; target = spin + Math.atan2(Math.sin(target - spin), Math.cos(target - spin)); }
+  function hit(e) { var r = orr.getBoundingClientRect(), x = (e.clientX - r.left) * ow / r.width, y = (e.clientY - r.top) * oh / r.height, L = orr._L; if (!L) return -1; var o = L.p.slice().sort(function (a, b) { return b.d - a.d; }); for (var k = 0; k < o.length; k++) { var q = o[k], dx = x - q.x, dy = y - q.y; if (dx * dx + dy * dy <= (q.r + 8) * (q.r + 8)) return q.i; } return -1; }
+  orr.addEventListener('pointerdown', function (e) { dragging = true; moved = 0; px = e.clientX; pid = e.pointerId; target = null; vel = 0; orr.classList.add('grab'); try { orr.setPointerCapture(pid); } catch (x) {} });
+  orr.addEventListener('pointermove', function (e) {
+    over = true;
+    if (dragging) { var dx = e.clientX - px; px = e.clientX; moved += Math.abs(dx); var ds = -dx * (TAU / (ow * 0.7)); spin += ds; vel = ds * 60 * 0.5 + vel * 0.5; }
+    else { var h = hit(e); if (h !== hover) { hover = h; orr.classList.toggle('hov', h >= 0); } }
+  });
+  function up(e) { if (!dragging) return; dragging = false; orr.classList.remove('grab'); if (moved < 6) { var h = hit(e); if (h >= 0) { if (h === sel) openGame(META[h]); else toFront(h); } vel = 0; } else if (Math.abs(vel) > 3) vel = Math.max(-7, Math.min(7, vel)); }
+  orr.addEventListener('pointerup', up); orr.addEventListener('pointercancel', function (e) { dragging = false; orr.classList.remove('grab'); });
+  orr.addEventListener('pointerleave', function () { over = false; hover = -1; orr.classList.remove('hov'); });
+  orr.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight') { toFront((sel + 1) % N); e.preventDefault(); } else if (e.key === 'ArrowLeft') { toFront((sel + N - 1) % N); e.preventDefault(); } else if (e.key === 'Enter' || e.key === ' ') { openGame(META[sel]); e.preventDefault(); } });
+  $('#oPrev').addEventListener('click', function () { toFront((sel + N - 1) % N); });
+  $('#oNext').addEventListener('click', function () { toFront((sel + 1) % N); });
+  $('#oPlay').addEventListener('click', function () { openGame(META[sel]); });
+  function setView(sys) { $('#sys').hidden = !sys; grid.hidden = sys; $('#vSys').classList.toggle('on', sys); $('#vList').classList.toggle('on', !sys); $('#vSys').setAttribute('aria-pressed', sys); $('#vList').setAttribute('aria-pressed', !sys); if (sys) orrStart(); else orrStop(); }
+  $('#vSys').addEventListener('click', function () { setView(true); }); $('#vList').addEventListener('click', function () { setView(false); });
+  window.addEventListener('resize', function () { if (orun) measure(); });
+  spin = Math.PI / 2 - baseAng(0);
+  setView(true);
+
   var HEAD = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html{color-scheme:light}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>';
   function openGame(m) {
-    current = m; sky.pause();
+    current = m; sky.pause(); orrStop();
     $('#menu').hidden = true; $('#player').hidden = false; $('#now').textContent = m.name;
     $('#frame').style.setProperty('--glow', m.c2); fr.title = m.name;
     fr.onload = function () { try { fr.contentWindow.focus(); } catch (e) {} };
@@ -134,7 +230,7 @@ body.pfs-on { overflow: hidden; }
   }
   function closeGame() {
     exitFs(); fr.onload = null; fr.srcdoc = '<!doctype html><title></title>'; current = null;
-    $('#player').hidden = true; $('#menu').hidden = false; sky.resume(); window.scrollTo(0, 0);
+    $('#player').hidden = true; $('#menu').hidden = false; sky.resume(); if (!$('#sys').hidden) orrStart(); window.scrollTo(0, 0);
   }
   $('#back').addEventListener('click', closeGame);
   var frameEl = $('#frame'), fullBtn = $('#full');
